@@ -1,17 +1,16 @@
 // STATIC monthly bill log for CurrentLy (finished bills, not live readings).
-// Writes Jan-Oct 2026 into the EXISTING `monthly_bills` table (period 'YYYY-MM', kwh, rate, amount, currency, is_test).
+// Writes the real October 2026 bill into the EXISTING `monthly_bills` table (period 'YYYY-MM', kwh, rate, amount, currency, is_test).
 // It does not create or alter any table, and does not touch sensor_readings / daily_usage / devices.
 //
 //   node seed-bill-log.js --email user1@gmail.com           write (re-running updates the same rows)
-//   node seed-bill-log.js --email user1@gmail.com --clear   remove the invented rows (is_test = 1, Jan-Sep 2026)
+//   node seed-bill-log.js --email user1@gmail.com --clear   remove the invented Jan-Sep 2026 rows written by an earlier version
 //   node seed-bill-log.js --dry                             print the rows only, no database needed
 //
 // October 2026 is the REAL Meralco bill (26 Sep - 25 Oct 2026): 6,322 -> 6,492 = 170 kWh,
 // PHP 15.08/kWh. `amount` is the RAW bill the way the app computes it: round2(kwh x rate) =
 // PHP 2,563.60, with no fees or charge breakdown (the printed Total Amount Due, 2,563.97, differs only
 // by the rounding of the printed rate). It is stored with is_test = 0.
-// Jan-Sep: kWh comes from the consumption chart printed on that bill (2026 bars); the rate and
-// amount for those months are INVENTED and flagged is_test = 1.
+// To add November later, put one more line in MONTHS (real: true) with its real kWh and rate.
 // Bill month = the month the bill is dated (the bill period ends on the 25th).
 
 const args = process.argv.slice(2);
@@ -23,19 +22,13 @@ const CLEAR = has("--clear");
 const EMAIL = val("--email", "user1@gmail.com");
 const YEAR = 2026;
 
-// kwh = chart 2026 bars; rate = all-in PHP/kWh (only Oct is the real printed figure).
+// kwh and rate are the real figures printed on the bill.
 const MONTHS = [
-  { m: 1, kwh: 130, rate: 14.62 },
-  { m: 2, kwh: 114, rate: 14.35 },
-  { m: 3, kwh: 158, rate: 14.88 },
-  { m: 4, kwh: 190, rate: 15.21 },
-  { m: 5, kwh: 183, rate: 15.47 },
-  { m: 6, kwh: 196, rate: 15.3 },
-  { m: 7, kwh: 185, rate: 14.96 },
-  { m: 8, kwh: 181, rate: 15.12 },
-  { m: 9, kwh: 174, rate: 14.84 },
-  { m: 10, kwh: 170, rate: 15.08, real: true }, // real bill: real kWh and rate from the printed bill
+  { m: 10, kwh: 170, rate: 15.08, real: true }, // real bill: 26 Sep - 25 Oct 2026
 ];
+
+// Invented rows an earlier version of this script wrote (is_test = 1). --clear removes only these.
+const INVENTED = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((m) => `${YEAR}-${String(m).padStart(2, "0")}`);
 
 const buildRows = () =>
   MONTHS.map(({ m, kwh, rate, real }) => ({
@@ -65,8 +58,7 @@ async function main() {
     console.log(`\nAccount ${EMAIL} = user_id ${user.id}`);
 
     if (CLEAR) {
-      const periods = rows.filter((x) => x.is_test).map((x) => x.period);
-      const [r] = await db.query("DELETE FROM monthly_bills WHERE user_id = ? AND is_test = 1 AND period IN (?)", [user.id, periods]);
+      const [r] = await db.query("DELETE FROM monthly_bills WHERE user_id = ? AND is_test = 1 AND period IN (?)", [user.id, INVENTED]);
       return console.log(`Removed ${r.affectedRows} invented bill rows. Real rows are untouched.`);
     }
 
