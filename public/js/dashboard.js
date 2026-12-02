@@ -24,14 +24,23 @@ const kwhFine = (n) =>
 async function loadSummary() {
   const s = (state.summary = await API.get("/sensor-data/summary"));
   $("bill").textContent = money(s.bill, s.currency);
-  $("projected").textContent =
-    `Projected for the month: ${money(s.projectedBill, s.currency)}`;
+  $("projected").textContent = s.cycle
+    ? `Projected by ${shortDate(s.cycle.nextDate)}: ${money(s.projectedBill, s.currency)}`
+    : `Projected for the month: ${money(s.projectedBill, s.currency)}`;
+  renderCycle(s);
   $("monthKwh").textContent = kwh(s.monthKwh);
   $("todayKwh").textContent = kwh(s.todayKwh);
   $("livePower").textContent =
     s.livePower === null ? "—" : Math.round(s.livePower);
   if (document.activeElement !== $("rate")) $("rate").value = s.rate.toFixed(2);
   $("rateUnit").textContent = s.currency;
+  $("yourRate").textContent = s.rate.toFixed(2);
+  $("yourRateLabel").textContent =
+    s.rateSource === "custom"
+      ? "Your rate (custom)"
+      : s.rateSource === "bill"
+        ? "Your rate this month"
+        : "Your est. rate (Meralco)";
   $("calcRate").textContent = `${s.currency}${s.rate.toFixed(2)} per kWh`;
   showRateState(s);
   renderChart();
@@ -91,7 +100,9 @@ function showRateState(s) {
     meralco = `${s.currency}${s.defaultRate.toFixed(2)}`;
   $("rateInfo").textContent = custom
     ? `Custom rate in use. Meralco's current rate is ${meralco}.`
-    : "Using Meralco's current rate (default).";
+    : s.rateSource === "bill"
+      ? `Using your rate from your last bill (${s.currency}${s.rate.toFixed(2)}). Meralco's current rate is ${meralco}.`
+      : "Using Meralco's current rate (default).";
   $("rateWarn").hidden = !custom;
   $("rateReset").hidden = !custom;
   $("rateConfirmDefault").textContent = meralco;
@@ -236,6 +247,8 @@ async function loadMeralcoRate() {
     const r = await API.get("/rates/meralco");
     el.textContent = r.overall_rate_per_kwh.toFixed(2);
     el.title = `Meralco ${r.billing_period} (${r.rate_change.direction} of ₱${r.rate_change.amount_per_kwh.toFixed(2)}/kWh)`;
+    const pill = $("meralcoPill");
+    if (pill) pill.title = `Meralco's current rate, ${el.title.replace(/^Meralco /, "")}`;
   } catch {
     /* keep the value already in the HTML */
   }
@@ -514,4 +527,118 @@ $("theftOpen").addEventListener("click", () => {
 });
 $("billsOpen").addEventListener("click", () => {
   location.href = "history.html#bills";
+});
+
+// ---- Meter reading (sidebar > Meter reading) ----------------------------------------------------
+// The user types the reading from the last bill and the reading on the meter now. The server turns that into
+// "kWh this month" (difference + PZEM kWh since) and returns it as summary.cycle (see services/meterCycle.js).
+const mdlg = $("meterDlg");
+const shortDate = (ymd) =>
+  new Date(ymd + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric" });
+const reading = (n) => n.toLocaleString("en-PH", { maximumFractionDigits: 2 });
+const localInput = (ms) => {
+  const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 16); // yyyy-mm-ddThh:mm in the browser's own time
+};
+
+// Line under the bill: where the number comes from, and the result of the last re-sync check.
+let cycleNote = "";
+function renderCycle(s) {
+  const c = s.cycle,
+    line = $("cycleLine");
+  $("meterOpenHero").textContent = c ? "Update meter reading" : "Enter meter reading";
+  if (!c) {
+    line.hidden = true;
+    return;
+  }
+  line.hidden = false;
+  line.textContent =
+    `From your meter reading of ${reading(c.curReading)} on ${new Date(c.curAtMs).toLocaleDateString("en-PH", { month: "short", day: "numeric" })}` +
+    ` + ${kwhFine(c.sinceKwh)} kWh measured since. Next reading ${shortDate(c.nextDate)}.` +
+    (cycleNote ? " " + cycleNote : "");
+}
+
+function meterPreview() {
+  const p = Number($("mPrev").value),
+    c = Number($("mCur").value);
+  const ok = $("mPrev").value !== "" && $("mCur").value !== "" && c >= p;
+  $("meterPreview").textContent = ok
+    ? `kWh so far this cycle: ${kwh(c - p)} (current − previous)`
+    : "";
+}
+
+function openMeter() {
+  const c = state.summary && state.summary.cycle;
+  $("meterMsg").textContent = "";
+  $("mPrev").value = c ? c.prevReading : "";
+  $("mPrevDate").value = c ? c.prevDate : "";
+  $("mNextDate").value = c ? c.nextDate : "";
+  $("mCur").value = "";
+  $("mCurAt").value = localInput(Date.now());
+  $("mAmt").value = c && c.billAmount !== null ? c.billAmount : "";
+  $("mBillKwh").value = c && c.billKwh !== null ? c.billKwh : "";
+  $("mBillBox").open = !!(c && c.yourRate);
+  $("meterClear").hidden = !c;
+  meterPreview();
+  mdlg.showModal();
+}
+["mPrev", "mCur"].forEach((id) => $(id).addEventListener("input", meterPreview));
+$("meterOpen").addEventListener("click", openMeter);
+$("meterOpenHero").addEventListener("click", openMeter);
+$("meterClose").addEventListener("click", () => mdlg.close());
+mdlg.addEventListener("click", (e) => {
+  if (e.target === mdlg) mdlg.close();
+});
+
+$("meterForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (isGuest()) {
+    $("meterMsg").textContent = "Log in to save your meter reading.";
+    return;
+  }
+  const num = (id) => ($(id).value === "" ? undefined : Number($(id).value));
+  const prevCycle = state.summary && state.summary.cycle;
+  const body = {
+    prevReading: num("mPrev"),
+    prevDate: $("mPrevDate").value,
+    nextDate: $("mNextDate").value || undefined,
+    curReading: num("mCur"),
+    curAtMs: $("mCurAt").value ? new Date($("mCurAt").value).getTime() : undefined,
+    billAmount: num("mAmt"),
+    billKwh: num("mBillKwh"),
+  };
+  $("meterSave").disabled = true;
+  try {
+    const r = await API.put("/meter", body);
+    // Accuracy check: when this re-syncs the same cycle, compare the typed reading with what the app expected.
+    cycleNote = "";
+    if (prevCycle && prevCycle.prevReading === body.prevReading && prevCycle.prevDate === body.prevDate) {
+      const gap = body.curReading - prevCycle.estReading;
+      const pct = prevCycle.estReading ? (Math.abs(gap) / Math.max(prevCycle.estReading - body.prevReading, 1)) * 100 : 0;
+      cycleNote =
+        Math.abs(gap) < 0.05
+          ? "Last check: your meter matched the app's estimate."
+          : `Last check: your meter was ${kwh(Math.abs(gap))} kWh ${gap > 0 ? "above" : "below"} the app's estimate (${pct.toFixed(1)}% of this cycle's kWh).`;
+    }
+    mdlg.close();
+    await loadSummary();
+    if (r.loggedPeriod) cycleNote += (cycleNote ? " " : "") + `Saved ${r.loggedPeriod} to the Monthly bill log.`;
+    renderCycle(state.summary);
+  } catch (err) {
+    $("meterMsg").textContent = err.message;
+  } finally {
+    $("meterSave").disabled = false;
+  }
+});
+
+$("meterClear").addEventListener("click", async () => {
+  if (isGuest()) return;
+  try {
+    await API.del("/meter");
+    cycleNote = "";
+    mdlg.close();
+    await loadSummary();
+  } catch (err) {
+    $("meterMsg").textContent = err.message;
+  }
 });

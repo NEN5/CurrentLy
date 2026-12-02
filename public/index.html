@@ -55,6 +55,12 @@
         <strong class="brand">Dashboard | Bill Estimate</strong>
       </div>
       <div class="nav-right">
+        <!-- Meralco's current rate (auto-updated from /api/rates/meralco by js/dashboard.js) -->
+        <span id="meralcoPill" class="pill rate-pill" title="Meralco's current rate"
+          ><span class="rp-label">Meralco</span
+          ><strong>₱<span id="rateKwh">0.00</span></strong
+          ><span class="rp-unit">/kWh</span></span
+        >
         <!-- ESP32 INTEGRATION: state comes from GET /api/device/status -->
         <span id="status" class="pill" data-state="offline" title=""
           ><i></i><span id="statusText">Offline</span></span
@@ -164,6 +170,22 @@
             Monthly bill log
           </button>
         </div>
+        <button id="meterOpen" class="sidebar-item" data-self>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 18a8 8 0 1 1 16 0" />
+            <path d="M12 18l4-6" />
+            <path d="M12 6v1.5M6.3 8.3l1 1M17.7 8.3l-1 1" />
+          </svg>
+          Meter reading
+        </button>
         <button id="calcOpen" class="sidebar-item" data-self>
           <svg
             viewBox="0 0 24 24"
@@ -253,6 +275,10 @@
         <p class="muted">Estimated bill this month</p>
         <h1 id="bill">₱0.00</h1>
         <p id="projected" class="muted">Projected for the month: ₱0.00</p>
+        <p id="cycleLine" class="muted" hidden></p>
+        <button id="meterOpenHero" class="link meter-link" type="button">
+          Enter meter reading
+        </button>
       </section>
 
       <section class="metrics" aria-label="Usage">
@@ -271,7 +297,9 @@
         </div>
         <div><span id="todayKwh">0.0</span><small>kWh today</small></div>
         <div><span id="monthKwh">0.0</span><small>kWh this month</small></div>
-        <div><span id="rateKwh">0.00</span><small>kWh Rate</small></div>
+        <div>
+          <span id="yourRate">0.00</span><small id="yourRateLabel">Your rate this month</small>
+        </div>
       </section>
 
       <section class="panel">
@@ -521,6 +549,69 @@
           title="Show voltage, current, apparent power and more in place of Current watts"
         />
       </label>
+    </dialog>
+
+    <dialog id="meterDlg">
+      <div class="dlg-head">
+        <h2>Meter reading</h2>
+        <button id="meterClose" class="link" aria-label="Close">✕</button>
+      </div>
+      <p class="muted">
+        Type the reading from your last Meralco bill and the reading on your
+        meter now. The app starts from the difference and adds what the PZEM
+        measures after that.
+      </p>
+      <form id="meterForm" class="meter-form" novalidate>
+        <fieldset>
+          <legend>From your last bill</legend>
+          <label
+            >Previous reading (kWh)
+            <input id="mPrev" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 6644"
+          /></label>
+          <label
+            >Meter reading date on that bill
+            <input id="mPrevDate" type="date"
+          /></label>
+          <label
+            >Next meter reading date (optional)
+            <input id="mNextDate" type="date"
+          /></label>
+        </fieldset>
+        <fieldset>
+          <legend>Your meter now</legend>
+          <label
+            >Current reading (kWh)
+            <input id="mCur" type="number" min="0" step="0.01" inputmode="decimal" placeholder="what the meter shows"
+          /></label>
+          <label
+            >Time you read it
+            <input id="mCurAt" type="datetime-local"
+          /></label>
+        </fieldset>
+        <details id="mBillBox">
+          <summary>Add your last bill to get your rate (optional)</summary>
+          <label
+            >Amount due on that bill (₱)
+            <input id="mAmt" type="number" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 2369.89"
+          /></label>
+          <label
+            >kWh used on that bill
+            <input id="mBillKwh" type="number" min="0" step="0.001" inputmode="decimal" placeholder="e.g. 152"
+          /></label>
+          <p class="muted">
+            Your rate = amount due ÷ kWh, like "Your rate this month" on the
+            bill. Without it the app uses Meralco's current rate.
+          </p>
+        </details>
+        <p id="meterPreview" class="muted"></p>
+        <p id="meterMsg" class="error" role="alert"></p>
+        <div class="two">
+          <button id="meterClear" class="link cancel" type="button">
+            Clear
+          </button>
+          <button id="meterSave" class="primary" type="submit">Save</button>
+        </div>
+      </form>
     </dialog>
 
     <dialog id="rateConfirm">

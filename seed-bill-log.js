@@ -1,5 +1,5 @@
 // STATIC monthly bill log for CurrentLy (finished bills, not live readings).
-// Writes the real October 2026 bill into the EXISTING `monthly_bills` table (period 'YYYY-MM', kwh, rate, amount, currency, is_test).
+// Writes the real October and November 2026 bills into the EXISTING `monthly_bills` table (period 'YYYY-MM', kwh, rate, amount, currency, is_test).
 // It does not create or alter any table, and does not touch sensor_readings / daily_usage / devices.
 //
 //   node seed-bill-log.js --email user1@gmail.com           write (re-running updates the same rows)
@@ -10,7 +10,10 @@
 // PHP 15.08/kWh. `amount` is the RAW bill the way the app computes it: round2(kwh x rate) =
 // PHP 2,563.60, with no fees or charge breakdown (the printed Total Amount Due, 2,563.97, differs only
 // by the rounding of the printed rate). It is stored with is_test = 0.
-// To add November later, put one more line in MONTHS (real: true) with its real kWh and rate.
+// November 2026 is the REAL bill for 26 Oct - 25 Nov 2026: 6,492 -> 6,644 = 152 kWh at PHP 15.59/kWh,
+// raw amount round2(152 x 15.59) = PHP 2,369.68 (printed Total Amount Due 2,369.89).
+// NOTE: this replaces the app's own calendar-November row for the account (its meter total for 1-30 Nov);
+// the underlying daily_usage rows are untouched, so that figure can still be recomputed.
 // Bill month = the month the bill is dated (the bill period ends on the 25th).
 
 const args = process.argv.slice(2);
@@ -25,6 +28,7 @@ const YEAR = 2026;
 // kwh and rate are the real figures printed on the bill.
 const MONTHS = [
   { m: 10, kwh: 170, rate: 15.08, real: true }, // real bill: 26 Sep - 25 Oct 2026
+  { m: 11, kwh: 152, rate: 15.59, real: true }, // real bill: 26 Oct - 25 Nov 2026
 ];
 
 // Invented rows an earlier version of this script wrote (is_test = 1). --clear removes only these.
@@ -37,7 +41,7 @@ const buildRows = () =>
     rate,
     amount: Math.round(kwh * rate * 100) / 100, // same formula as services/monthlyBills.js
     currency: "₱",
-    is_test: real ? 0 : 1, // the real October bill is not flagged as test
+    is_test: real ? 0 : 1, // real bills are not flagged as test
   }));
 
 function show(rows) {

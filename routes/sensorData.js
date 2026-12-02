@@ -5,6 +5,7 @@ const db = require("../data/db");
 const requireAuth = require("../middleware/requireAuth");
 const { deviceAuth } = require("./phones");
 const { meralcoRate } = require("../services/defaultRate");
+const meterCycle = require("../services/meterCycle");
 
 // A device counts as online / livePower is shown while its last reading is this fresh.
 // Keep it above the firmware send interval (15-30 s) or the pill will flap.
@@ -172,11 +173,42 @@ const sqlUtc = (ms) =>
 // Days older than RAW_SUMMARY_DAYS come from daily_usage (rollup, see services/retention.js);
 // the most recent days are computed from raw readings and override the rollup.
 // ---------------------------------------------------------------------------
+// PZEM kWh measured after `atMs` (when the user typed a meter reading): whole PH days after that day from the
+// per-day map, plus the rest of that day (raw readings while they are kept, otherwise a share of the day's total).
+async function kwhSinceReading(userId, atMs, perDay) {
+  const phDay = (ms) => new Date(ms + PH_OFFSET_MS).toISOString().slice(0, 10);
+  const curDay = phDay(atMs);
+  let total = 0;
+  for (const [day, v] of perDay) if (day > curDay) total += v;
+
+  const dayEndMs = Date.parse(curDay + "T00:00:00Z") - PH_OFFSET_MS + 86400000;
+  const keepDays = Number(process.env.RETENTION_DAYS) || 14;
+  if (curDay >= phDay(Date.now() - keepDays * 86400000)) {
+    const [r] = await db.execute(
+      `SELECT SUM(delta) AS kwh FROM (
+         SELECT sr.recorded_at AS rec,
+                GREATEST(sr.total_kwh - LAG(sr.total_kwh) OVER (
+                  PARTITION BY sr.device_id ORDER BY sr.recorded_at, sr.id), 0) AS delta
+         FROM sensor_readings sr
+         JOIN devices d ON d.id = sr.device_id
+         WHERE d.user_id = ? AND sr.recorded_at >= ? AND sr.recorded_at < ?
+       ) x WHERE delta IS NOT NULL AND rec > ?`,
+      [userId, sqlUtc(atMs - 600000), sqlUtc(dayEndMs), sqlUtc(atMs)],
+    );
+    total += Number(r[0] && r[0].kwh) || 0;
+  } else {
+    total += (perDay.get(curDay) || 0) * Math.max(dayEndMs - atMs, 0) / 86400000;
+  }
+  return total;
+}
+
 async function computeSummary(userId) {
   {
     const defaultRate = await meralcoRate(); // Meralco's current rate, 2 decimals
     let rate = defaultRate,
       rateCustom = false,
+      rateSource = "meralco", // "custom" (set by the user) | "bill" (from the last bill) | "meralco"
+      cycleInfo = null,
       currency = "₱";
     const perDay = new Map(); // 'YYYY-MM-DD' (PH) -> kWh
     const perHour = new Map(); // 'YYYY-MM-DD HH' (PH) -> kWh, last ~24 h
@@ -197,6 +229,7 @@ async function computeSummary(userId) {
         if (Number(t[0].use_custom) === 1) {
           rate = Number(t[0].rate_per_kwh) || defaultRate;
           rateCustom = true;
+          rateSource = "custom";
         }
       }
 
@@ -252,6 +285,21 @@ async function computeSummary(userId) {
         [userId, ONLINE_WINDOW_SEC],
       );
       if (live.length) livePower = Number(live[0].w);
+
+      // Meter-reading cycle (dashboard > Meter reading): typed readings + PZEM kWh since the last one.
+      try {
+        const row = await meterCycle.get(userId);
+        if (row) {
+          const since = await kwhSinceReading(userId, row.curAtMs, perDay);
+          cycleInfo = meterCycle.compute(row, { sinceKwh: since });
+          if (!rateCustom && cycleInfo.yourRate) {
+            rate = cycleInfo.yourRate;
+            rateSource = "bill";
+          }
+        }
+      } catch (err) {
+        console.error("meter cycle failed:", err.message);
+      }
     }
 
     const hourly = [];
@@ -280,12 +328,15 @@ async function computeSummary(userId) {
       });
     }
 
-    const monthKwh = monthly[5].value;
+    // With a meter-reading cycle, "this month" is the Meralco cycle (typed readings + PZEM since), not the calendar month.
+    const monthKwh = cycleInfo ? cycleInfo.kwhThisMonth : monthly[5].value;
     const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-    const projectedKwh = (monthKwh / dom) * daysInMonth;
+    const projectedKwh = cycleInfo ? cycleInfo.projectedKwh : (monthKwh / dom) * daysInMonth;
     return {
       rate,
       rateCustom,
+      rateSource,
+      cycle: cycleInfo,
       defaultRate,
       currency,
       monthKwh,

@@ -37,6 +37,7 @@ app.use("/api/history", history.userRouter); // outage / brown-out + theft logs 
 app.use("/api/device", history.deviceRouter); // ESP32: report a theft detection
 app.use("/api/tariff", require("./routes/tariff")); // your own rate per kWh (default: Meralco's rate)
 app.use("/api/rates", require("./routes/rates")); // Meralco monthly rate (Tavily)
+app.use("/api/meter", require("./routes/meter")); // meter-reading cycle (previous + current reading)
 
 // ----------------------------------------------------
 // Dashboard summary (login required; user comes from the token)
