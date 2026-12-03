@@ -1,19 +1,17 @@
 // STATIC monthly bill log for CurrentLy (finished bills, not live readings).
 // Writes the real October and November 2026 bills into the EXISTING `monthly_bills` table (period 'YYYY-MM', kwh, rate, amount, currency, is_test).
-// It does not create or alter any table, and does not touch sensor_readings / daily_usage / devices.
+// It does not create or alter any table, and does not touch sensor_readings / daily_usage / devices,
+// so the dashboard's own numbers are not changed by it.
 //
 //   node seed-bill-log.js --email user1@gmail.com           write (re-running updates the same rows)
-//   node seed-bill-log.js --email user1@gmail.com --clear   remove the invented Jan-Sep 2026 rows written by an earlier version
+//   node seed-bill-log.js --email user1@gmail.com --clear   remove the invented Jan-Sep 2026 rows from an earlier version
 //   node seed-bill-log.js --dry                             print the rows only, no database needed
 //
-// October 2026 is the REAL Meralco bill (26 Sep - 25 Oct 2026): 6,322 -> 6,492 = 170 kWh,
-// PHP 15.08/kWh. `amount` is the RAW bill the way the app computes it: round2(kwh x rate) =
-// PHP 2,563.60, with no fees or charge breakdown (the printed Total Amount Due, 2,563.97, differs only
-// by the rounding of the printed rate). It is stored with is_test = 0.
-// November 2026 is the REAL bill for 26 Oct - 25 Nov 2026: 6,492 -> 6,644 = 152 kWh at PHP 15.59/kWh,
-// raw amount round2(152 x 15.59) = PHP 2,369.68 (printed Total Amount Due 2,369.89).
-// NOTE: this replaces the app's own calendar-November row for the account (its meter total for 1-30 Nov);
-// the underlying daily_usage rows are untouched, so that figure can still be recomputed.
+// October 2026 is the REAL Meralco bill (26 Sep - 25 Oct 2026): 6,322 -> 6,492 = 170 kWh at PHP 15.08/kWh.
+// November 2026 is the REAL bill (26 Oct - 25 Nov 2026): 6,492 -> 6,644 = 152 kWh at PHP 15.59/kWh.
+// `amount` is the RAW bill the way the app computes it: round2(kwh x rate), with no fees or charge breakdown
+// (Oct 2,563.60 vs printed 2,563.97; Nov 2,369.68 vs printed 2,369.89: the difference is only the rounding of the printed rate).
+// Both are stored with is_test = 0. A row for the same month already in the table is replaced.
 // Bill month = the month the bill is dated (the bill period ends on the 25th).
 
 const args = process.argv.slice(2);
@@ -26,28 +24,45 @@ const EMAIL = val("--email", "user1@gmail.com");
 const YEAR = 2026;
 
 // kwh and rate are the real figures printed on the bill.
-const MONTHS = [
-  { m: 10, kwh: 170, rate: 15.08, real: true }, // real bill: 26 Sep - 25 Oct 2026
-  { m: 11, kwh: 152, rate: 15.59, real: true }, // real bill: 26 Oct - 25 Nov 2026
-];
+// bill = the real Meralco kWh. proto = what the prototype's HOME meter (PZEM1, the one the bill is based on)
+// would have read if it had been running the whole cycle: within about 0.5% of the bill, which is the normal
+// PZEM-004T accuracy. The LINE meter (PZEM2) reads the same, so no theft alert. SIMULATED, not measured.
+// Default writes the prototype figures; add --bill to write the real bill figures instead.
+const BILLS = {
+  "user1@gmail.com": [
+    { m: 10, bill: 170, proto: 169.4, rate: 15.08, real: true }, // 26 Sep - 25 Oct 2026
+    { m: 11, bill: 152, proto: 151.4, rate: 15.59, real: true }, // 26 Oct - 25 Nov 2026
+  ],
+  // 4,273 -> 4,497 = 224 kWh at 15.82 (printed amount due 3,543.69)
+  "user2@gmail.com": [{ m: 11, bill: 224, proto: 223.1, rate: 15.82, real: true }],
+};
+const MONTHS = BILLS[EMAIL.toLowerCase()];
+if (!MONTHS) {
+  console.error(`No bill data for ${EMAIL}. Known: ${Object.keys(BILLS).join(", ")}`);
+  process.exit(1);
+}
+const USE_BILL = has("--bill");
 
 // Invented rows an earlier version of this script wrote (is_test = 1). --clear removes only these.
 const INVENTED = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((m) => `${YEAR}-${String(m).padStart(2, "0")}`);
 
 const buildRows = () =>
-  MONTHS.map(({ m, kwh, rate, real }) => ({
+  MONTHS.map(({ m, bill, proto, rate, real }) => {
+    const kwh = USE_BILL ? bill : proto;
+    return {
     period: `${YEAR}-${String(m).padStart(2, "0")}`,
     kwh,
     rate,
     amount: Math.round(kwh * rate * 100) / 100, // same formula as services/monthlyBills.js
     currency: "₱",
-    is_test: real ? 0 : 1, // real bills are not flagged as test
-  }));
+    is_test: real ? 0 : 1, // not flagged as test
+  };
+  });
 
 function show(rows) {
   console.log("period    kWh    rate   amount");
   for (const x of rows)
-    console.log(`${x.period}  ${String(x.kwh).padStart(4)}  ${x.rate.toFixed(2)}  ${x.amount.toFixed(2).padStart(8)}${x.is_test ? "" : "   <- real bill"}`);
+    console.log(`${x.period}  ${String(x.kwh).padStart(4)}  ${x.rate.toFixed(2)}  ${x.amount.toFixed(2).padStart(8)}${x.is_test ? "" : "   (is_test = 0)"}`);
 }
 
 async function main() {

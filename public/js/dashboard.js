@@ -30,8 +30,10 @@ async function loadSummary() {
   renderCycle(s);
   $("monthKwh").textContent = kwh(s.monthKwh);
   $("todayKwh").textContent = kwh(s.todayKwh);
+  // Offline: keep showing the last reading the meter sent instead of dropping to zero.
   $("livePower").textContent =
     s.livePower === null ? "—" : Math.round(s.livePower);
+  $("liveLabel").textContent = s.livePower !== null && !s.liveOnline ? "Last reading (meter offline)" : "Current watts";
   if (document.activeElement !== $("rate")) $("rate").value = s.rate.toFixed(2);
   $("rateUnit").textContent = s.currency;
   $("yourRate").textContent = s.rate.toFixed(2);
@@ -273,7 +275,7 @@ async function loadNerd() {
     return;
   } // /latest needs a login
   try {
-    const stale = !state.summary || state.summary.livePower === null; // no fresh reading from the meter
+    const stale = !state.summary || state.summary.livePower === null; // the meter has never sent a reading
     if (stale) {
       nerdBlank();
       return;

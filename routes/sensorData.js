@@ -213,7 +213,9 @@ async function computeSummary(userId) {
       currency = "₱";
     const perDay = new Map(); // 'YYYY-MM-DD' (PH) -> kWh
     const perHour = new Map(); // 'YYYY-MM-DD HH' (PH) -> kWh, last ~24 h
-    let livePower = null;
+    let livePower = null; // last known watts: stays on screen after the meter goes offline
+    let liveOnline = false; // true only while that reading is fresh
+    let liveAt = null; // when that reading arrived (ms)
 
     const ph = new Date(Date.now() + PH_OFFSET_MS);
     const y = ph.getUTCFullYear(),
@@ -282,13 +284,19 @@ async function computeSummary(userId) {
       for (const r of hrs) perHour.set(r.hr, Number(r.kwh) || 0);
 
       const [live] = await db.execute(
-        `SELECT sr.active_power_watts AS w FROM sensor_readings sr
+        `SELECT sr.active_power_watts AS w, UNIX_TIMESTAMP(sr.recorded_at) * 1000 AS at_ms,
+                TIMESTAMPDIFF(SECOND, sr.recorded_at, NOW()) AS age_s
+         FROM sensor_readings sr
          JOIN devices d ON d.id = sr.device_id
-         WHERE d.user_id = ? AND sr.recorded_at >= NOW() - INTERVAL ? SECOND
+         WHERE d.user_id = ?
          ORDER BY sr.recorded_at DESC, sr.id DESC LIMIT 1`,
-        [userId, ONLINE_WINDOW_SEC],
+        [userId],
       );
-      if (live.length) livePower = Number(live[0].w);
+      if (live.length) {
+        livePower = Number(live[0].w);
+        liveAt = Number(live[0].at_ms);
+        liveOnline = Number(live[0].age_s) <= ONLINE_WINDOW_SEC;
+      }
 
       // Meter-reading cycle (dashboard > Meter reading): typed readings + PZEM kWh since the last one.
       try {
@@ -352,6 +360,8 @@ async function computeSummary(userId) {
       projectedBill: projectedKwh * rate,
       todayKwh: perDay.get(ymd(ph)) || 0,
       livePower,
+      liveOnline,
+      liveAt,
       hourly,
       daily,
       monthly,
