@@ -9,18 +9,21 @@
 // If the last bill's amount and kWh are given, "your rate" = amount / kWh (what Meralco prints as
 // "Your rate this month") and that finished bill is also saved to monthly_bills.
 const db = require("../data/db");
+const billCycle = require("./billCycle");
 
 const PH_OFFSET_MS = 8 * 3600 * 1000; // Philippine time = UTC+8 (no DST)
 const DAY_MS = 86400000;
 const MAX_RATE = 100; // same guard as routes/tariff.js
 const MAX_KWH = 5000; // sanity limit for one billing cycle of a household
-const DEFAULT_CYCLE_DAYS = 30;
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const dateOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z"));
 const phDayStartMs = (ymd) => Date.parse(ymd + "T00:00:00Z") - PH_OFFSET_MS;
 const phToday = () => new Date(Date.now() + PH_OFFSET_MS).toISOString().slice(0, 10);
 const addDays = (ymd, n) => new Date(Date.parse(ymd + "T00:00:00Z") + n * DAY_MS).toISOString().slice(0, 10);
+
+// With no next reading date typed, the next one is the next reading day (25th) after the previous reading.
+const defaultNextDate = (prevDate) => billCycle.cycleOf(addDays(prevDate, 1)).end;
 
 let table = null;
 function ensureTable() {
@@ -65,7 +68,7 @@ async function get(userId) {
   return {
     prevReading: Number(r.prev_reading),
     prevDate: r.prev_date,
-    nextDate: r.next_date || addDays(r.prev_date, DEFAULT_CYCLE_DAYS),
+    nextDate: r.next_date || defaultNextDate(r.prev_date),
     curReading: Number(r.cur_reading),
     curAtMs: Number(r.cur_at_ms),
     billAmount: r.bill_amount === null ? null : Number(r.bill_amount),
@@ -90,7 +93,7 @@ function validate(body, nowMs = Date.now()) {
   if (!dateOk(prevDate)) return { error: "Enter the date of the previous reading (the bill's meter reading date)." };
   if (prevDate > phToday()) return { error: "The previous reading date can't be in the future." };
 
-  let nextDate = b.nextDate ? String(b.nextDate) : addDays(prevDate, DEFAULT_CYCLE_DAYS);
+  let nextDate = b.nextDate ? String(b.nextDate) : defaultNextDate(prevDate);
   if (!dateOk(nextDate)) return { error: "The next reading date isn't a valid date." };
   if (nextDate <= prevDate || nextDate > addDays(prevDate, 62))
     return { error: "The next reading date should be after the previous one, within about two months." };

@@ -6,6 +6,7 @@ const requireAuth = require("../middleware/requireAuth");
 const { deviceAuth } = require("./phones");
 const { meralcoRate } = require("../services/defaultRate");
 const meterCycle = require("../services/meterCycle");
+const billCycle = require("../services/billCycle");
 
 // A device counts as online / livePower is shown while its last reading is this fresh.
 // Keep it above the firmware send interval (15-30 s) or the pill will flap.
@@ -218,6 +219,9 @@ async function computeSummary(userId) {
     const y = ph.getUTCFullYear(),
       m = ph.getUTCMonth(),
       dom = ph.getUTCDate();
+    // "This month" = the Meralco billing cycle (26th to 25th), not the calendar month.
+    const today = billCycle.phToday();
+    const curCycle = billCycle.cycleOf(today);
 
     if (userId) {
       const [t] = await db.execute(
@@ -233,7 +237,7 @@ async function computeSummary(userId) {
         }
       }
 
-      const fromDay = ymd(new Date(Date.UTC(y, m - 5, 1))); // first day shown (PH date)
+      const fromDay = billCycle.shift(curCycle, -5).start; // first day shown (PH date): start of the 6th cycle back
       const rawFromDay = ymd(new Date(Date.UTC(y, m, dom - RAW_SUMMARY_DAYS))); // raw readings cover this day onward
       // One extra day of raw rows so the first delta of rawFromDay is not lost.
       const scanFromUtc =
@@ -316,27 +320,30 @@ async function computeSummary(userId) {
         value: perDay.get(ymd(d)) || 0,
       });
     }
-    const monthSums = new Map();
-    for (const [k, v] of perDay)
-      monthSums.set(k.slice(0, 7), (monthSums.get(k.slice(0, 7)) || 0) + v);
+    // Six billing cycles, oldest first, each named by the month it ends in (26 Oct - 25 Nov = "Nov").
     const monthly = [];
     for (let i = 5; i >= 0; i--) {
-      const d = new Date(Date.UTC(y, m - i, 1));
-      monthly.push({
-        label: MONTHS[d.getUTCMonth()],
-        value: monthSums.get(ymd(d).slice(0, 7)) || 0,
-      });
+      const c = billCycle.shift(curCycle, -i);
+      let sum = 0;
+      for (const [k, v] of perDay) if (k >= c.start && k <= c.end) sum += v;
+      monthly.push({ label: MONTHS[Number(c.end.slice(5, 7)) - 1], value: sum });
     }
 
-    // With a meter-reading cycle, "this month" is the Meralco cycle (typed readings + PZEM since), not the calendar month.
+    // With a meter-reading cycle, "this month" is that cycle (typed readings + PZEM since); otherwise the default
+    // 26th-to-25th cycle measured by the PZEM alone.
     const monthKwh = cycleInfo ? cycleInfo.kwhThisMonth : monthly[5].value;
-    const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-    const projectedKwh = cycleInfo ? cycleInfo.projectedKwh : (monthKwh / dom) * daysInMonth;
+    monthly[5].value = monthKwh;
+    const daysElapsed = billCycle.diffDays(today, curCycle.start) + 1; // today counts as a day
+    const projectedKwh = cycleInfo ? cycleInfo.projectedKwh : (monthKwh / daysElapsed) * curCycle.days;
+    const cycleRange = cycleInfo
+      ? { start: billCycle.addDays(cycleInfo.prevDate, 1), end: cycleInfo.nextDate, source: "reading" }
+      : { start: curCycle.start, end: curCycle.end, source: "default" };
     return {
       rate,
       rateCustom,
       rateSource,
       cycle: cycleInfo,
+      billCycle: cycleRange,
       defaultRate,
       currency,
       monthKwh,

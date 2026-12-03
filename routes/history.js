@@ -9,6 +9,7 @@ const requireAuth = require("../middleware/requireAuth");
 const { deviceAuth } = require("./phones");
 const { meralcoRate } = require("../services/defaultRate");
 const bills = require("../services/monthlyBills");
+const billCycle = require("../services/billCycle");
 const { computeSummary } = require("./sensorData");
 
 const DAYS = 14; // matches RETENTION_DAYS in services/retention.js (older raw readings are gone)
@@ -104,15 +105,13 @@ async function userRate(userId) {
   return { rate, currency };
 }
 
-// kWh used on that PH day and so far that PH month, up to time tMs.
+// kWh used on that PH day and so far in that billing cycle (26th to 25th), up to time tMs.
 // Older days come from daily_usage (rollup), recent days from raw readings (same rule as the summary).
 async function kwhAsOf(userId, tMs) {
   const shifted = tMs + PH_OFFSET_MS;
-  const ph = new Date(shifted);
-  const y = ph.getUTCFullYear(),
-    m = ph.getUTCMonth();
   const dayStr = ymd(shifted);
-  const monthStart = ymd(Date.UTC(y, m, 1));
+  const cyc = billCycle.cycleOf(dayStr);
+  const monthStart = cyc.start;
   const now = new Date(Date.now() + PH_OFFSET_MS);
   const rawFromDay = ymd(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (DAYS - 1)),
@@ -145,8 +144,8 @@ async function kwhAsOf(userId, tMs) {
     );
     month += Number(o.k) || 0;
   }
-  const dom = ph.getUTCDate();
-  const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const dom = billCycle.diffDays(dayStr, cyc.start) + 1; // days of the cycle so far, that day included
+  const daysInMonth = cyc.days; // days in the whole cycle
   return { today, month, dom, daysInMonth };
 }
 

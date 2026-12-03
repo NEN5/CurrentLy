@@ -24,8 +24,8 @@ const kwhFine = (n) =>
 async function loadSummary() {
   const s = (state.summary = await API.get("/sensor-data/summary"));
   $("bill").textContent = money(s.bill, s.currency);
-  $("projected").textContent = s.cycle
-    ? `Projected by ${shortDate(s.cycle.nextDate)}: ${money(s.projectedBill, s.currency)}`
+  $("projected").textContent = s.billCycle
+    ? `Projected by ${shortDate(s.billCycle.end)}: ${money(s.projectedBill, s.currency)}`
     : `Projected for the month: ${money(s.projectedBill, s.currency)}`;
   renderCycle(s);
   $("monthKwh").textContent = kwh(s.monthKwh);
@@ -548,7 +548,10 @@ function renderCycle(s) {
     line = $("cycleLine");
   $("meterOpenHero").textContent = c ? "Update meter reading" : "Enter meter reading";
   if (!c) {
-    line.hidden = true;
+    // No typed readings yet: say which days "this month" covers (Meralco's cycle, 26th to 25th).
+    line.hidden = !s.billCycle;
+    if (s.billCycle)
+      line.textContent = `Billing cycle ${shortDate(s.billCycle.start)} to ${shortDate(s.billCycle.end)}, like Meralco's reading cycle.`;
     return;
   }
   line.hidden = false;

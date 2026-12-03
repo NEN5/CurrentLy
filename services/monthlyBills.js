@@ -1,13 +1,15 @@
 // Monthly bill log (History > Monthly bills).
-// When a Philippine calendar month is over, its total kWh (from daily_usage, the rollup kept forever)
-// and the bill at that time's rate are saved as one row in monthly_bills. Runs 40 s after boot and
-// hourly after that; a month is only ever logged once.
+// When a Meralco billing cycle (26th to 25th, see services/billCycle.js) is over, its total kWh (from
+// daily_usage, the rollup kept forever) and the bill at that time's rate are saved as one row in
+// monthly_bills, named by the month the cycle ends in (26 Oct - 25 Nov = '2026-11'). Runs 40 s after boot
+// and hourly after that; a cycle is only ever logged once.
 //
 // TEMPORARY TEST TOOLS (marked "TEST" in the page): addTestMonth / clearTestMonths below, and the
 // /api/history/bills/test routes that call them. Set BILL_TEST_TOOLS=off in the environment to switch
 // them off, or delete everything marked "TEMPORARY" once you have seen the log working.
 const db = require("../data/db");
 const { meralcoRate } = require("./defaultRate");
+const billCycle = require("./billCycle");
 
 const PH_OFFSET_MS = 8 * 3600 * 1000; // Philippine time = UTC+8 (no DST)
 const SYMBOLS = { PHP: "₱" };
@@ -16,7 +18,7 @@ const TEST_TOOLS = (process.env.BILL_TEST_TOOLS || "on").toLowerCase() !== "off"
 
 const phNow = () => new Date(Date.now() + PH_OFFSET_MS);
 const periodOf = (d) => d.toISOString().slice(0, 7); // 'YYYY-MM' from a UTC-shifted Date
-const currentPeriod = () => periodOf(phNow());
+const currentPeriod = () => billCycle.cycleOf(billCycle.phToday()).period; // the cycle in progress
 const label = (p) => `${MONTHS[+p.slice(5, 7) - 1]} ${p.slice(0, 4)}`;
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -72,14 +74,26 @@ async function closeMonths() {
   try {
     await require("./retention").run();
   } catch {}
-  const firstOfThisMonth = currentPeriod() + "-01";
-  const [rows] = await db.execute(
-    `SELECT d.user_id AS user_id, DATE_FORMAT(du.day, '%Y-%m') AS period, SUM(du.kwh) AS kwh
+  // Only cycles that have ended: everything before the start of the cycle in progress. Each day is put into
+  // its billing cycle here (26 Oct falls in '2026-11'), one row per account and day, so the grouping is plain code.
+  const currentCycleStart = billCycle.cycleOf(billCycle.phToday()).start;
+  const [days] = await db.execute(
+    `SELECT d.user_id AS user_id, DATE_FORMAT(du.day, '%Y-%m-%d') AS day, SUM(du.kwh) AS kwh
      FROM daily_usage du JOIN devices d ON d.id = du.device_id
      WHERE du.day < ?
-     GROUP BY d.user_id, period HAVING SUM(du.kwh) > 0`,
-    [firstOfThisMonth],
+     GROUP BY d.user_id, du.day`,
+    [currentCycleStart],
   );
+  const totals = new Map(); // 'userId|period' -> kWh
+  for (const d of days) {
+    const key = d.user_id + "|" + billCycle.cycleOf(d.day).period;
+    totals.set(key, (totals.get(key) || 0) + (Number(d.kwh) || 0));
+  }
+  const rows = [];
+  for (const [key, kwh] of totals) {
+    const [user_id, period] = key.split("|");
+    if (kwh > 0) rows.push({ user_id: Number(user_id), period, kwh });
+  }
   const rates = new Map();
   let n = 0;
   for (const r of rows) {
