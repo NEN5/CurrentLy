@@ -9,6 +9,7 @@
 //
 // Options: --days 21  --bill 2350 (target monthly bill in PHP)  --rate 14.00 (default: Meralco rate from the app)
 //          --seed 7 (change for a different but repeatable pattern)  --no-events (skip outages/brown out/theft rows)
+//          --since 2026-11-26 (start on that PH date instead of --days ago, e.g. the first day of the billing cycle)
 //
 // Re-running replaces the previous demo rows, so the data always ends at "now".
 // Layout: raw 1-minute readings for the last 14 days (the retention window), and daily_usage totals for
@@ -90,7 +91,8 @@ function dayProfile(dow, weather) {
 
 // ---- build the whole series ----
 const nowMs = Math.floor(Date.now() / MIN) * MIN;
-const startMs = nowMs - DAYS * DAY;
+const SINCE = val("--since", "");
+const startMs = SINCE ? Date.parse(SINCE + "T00:00:00Z") - PH : nowMs - DAYS * DAY;
 
 async function getRate() {
   if (val("--rate", "")) return Number(val("--rate"));
