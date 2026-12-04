@@ -116,3 +116,18 @@ app.listen(PORT, "0.0.0.0", () =>
 require("./services/meralcoRates").startScheduler();
 require("./services/retention").startScheduler();
 require("./services/monthlyBills").startScheduler();
+
+// DEMO ONLY: set DEMO_LIVE=on to run simulate-live.js beside the server, so the demo account's meter keeps
+// "sending" readings (Online, moving watts) with no computer left running. Needs seed-demo-data.js run once first.
+// It is synthetic data: leave DEMO_LIVE unset (or "off") when the real ESP32 is connected.
+if ((process.env.DEMO_LIVE || "").toLowerCase() === "on") {
+  const { spawn } = require("child_process");
+  const startDemoFeed = () => {
+    const child = spawn(process.execPath, [require("path").join(__dirname, "simulate-live.js"), "--url", `http://127.0.0.1:${PORT}`], {
+      stdio: "inherit",
+    });
+    child.on("exit", () => setTimeout(startDemoFeed, 60000)); // try again in a minute (e.g. demo device not seeded yet)
+  };
+  setTimeout(startDemoFeed, 5000); // let the server finish starting first
+  console.log("DEMO_LIVE is on: simulated meter feed enabled");
+}
