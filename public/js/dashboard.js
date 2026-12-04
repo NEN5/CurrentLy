@@ -52,8 +52,8 @@ function renderChart() {
   if (!s) return;
   $("chartHint").textContent = {
     hourly: "Last 24 hours",
-    daily: "Last 30 days",
-    monthly: "Last 6 months",
+    daily: s.billCycle ? `This billing cycle: ${shortDate(s.billCycle.start)} to ${shortDate(s.billCycle.end)}` : "This billing cycle",
+    monthly: "Last 6 billing cycles",
   }[state.range];
   drawTrend($("chart"), s[state.range] || [], (p) => {
     $("readout").textContent = p
@@ -61,6 +61,15 @@ function renderChart() {
       : "Hover or tap the chart for details";
   });
 }
+// Redraw when the chart's width changes (phone rotated, window resized, sidebar opened) so it always fits.
+let chartW = 0;
+new ResizeObserver(() => {
+  const w = $("chart").clientWidth;
+  if (w && w !== chartW) {
+    chartW = w;
+    renderChart();
+  }
+}).observe($("chart"));
 document.querySelectorAll("[data-range]").forEach((b) =>
   b.addEventListener("click", () => {
     state.range = b.dataset.range;

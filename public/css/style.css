@@ -173,7 +173,16 @@ a {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.panel-head .seg {
+  flex-shrink: 0;
+}
+@media (max-width: 480px) {
+  .panel { padding: 16px; }
+  .panel-head .seg { width: 100%; }
+  .panel-head .seg button { flex: 1; }
 }
 
 .readout {

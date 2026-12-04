@@ -320,14 +320,6 @@ async function computeSummary(userId) {
       const hh = String(t.getUTCHours()).padStart(2, "0");
       hourly.push({ label: `${hh}:00`, value: perHour.get(`${ymd(t)} ${hh}`) || 0 });
     }
-    const daily = [];
-    for (let i = 29; i >= 0; i--) {
-      const d = new Date(ph.getTime() - i * 86400000);
-      daily.push({
-        label: `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`,
-        value: perDay.get(ymd(d)) || 0,
-      });
-    }
     // Six billing cycles, oldest first, each named by the month it ends in (26 Oct - 25 Nov = "Nov").
     const monthly = [];
     for (let i = 5; i >= 0; i--) {
@@ -346,6 +338,17 @@ async function computeSummary(userId) {
     const cycleRange = cycleInfo
       ? { start: billCycle.addDays(cycleInfo.prevDate, 1), end: cycleInfo.nextDate, source: "reading" }
       : { start: curCycle.start, end: curCycle.end, source: "default" };
+    // Daily chart = the billing cycle in progress, from its first day to its last. Days that have not happened
+    // yet are null (not drawn), so the line starts at the left edge and fills in as the cycle goes on.
+    const daily = [];
+    const cycleDays = Math.min(Math.max(billCycle.diffDays(cycleRange.end, cycleRange.start) + 1, 1), 62);
+    for (let i = 0; i < cycleDays; i++) {
+      const day = billCycle.addDays(cycleRange.start, i);
+      daily.push({
+        label: `${MONTHS[Number(day.slice(5, 7)) - 1]} ${Number(day.slice(8, 10))}`,
+        value: day <= today ? perDay.get(day) || 0 : null,
+      });
+    }
     return {
       rate,
       rateCustom,
