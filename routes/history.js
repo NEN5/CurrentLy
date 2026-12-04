@@ -330,6 +330,8 @@ userRouter.get(
         amount: s.bill,
         projected: s.projectedBill,
         currency: s.currency,
+        prevReading: s.cycle ? s.cycle.prevReading : null,
+        curReading: s.cycle ? s.cycle.estReading : null,
       },
       testTools: bills.TEST_TOOLS, // TEMPORARY
     });

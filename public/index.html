@@ -276,6 +276,14 @@
         <h1 id="bill">₱0.00</h1>
         <p id="projected" class="muted">Projected for the month: ₱0.00</p>
         <p id="cycleLine" class="muted" hidden></p>
+        <dl id="readingStrip" class="reading-strip" hidden>
+          <div><dt>Previous reading</dt><dd id="rsPrev">—</dd></div>
+          <div><dt>Current reading</dt><dd id="rsCur">—</dd></div>
+          <div><dt>kWh this month</dt><dd id="rsKwh">—</dd></div>
+        </dl>
+        <p id="readingNote" class="muted reading-note" hidden>
+          Current reading − previous reading = kWh this month.
+        </p>
         <button id="meterOpenHero" class="link meter-link" type="button">
           Enter meter reading
         </button>

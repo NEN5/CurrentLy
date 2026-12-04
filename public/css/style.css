@@ -1462,3 +1462,33 @@ body.sidebar-open {
     display: none;
   }
 }
+
+/* Previous / current reading strip (home page) */
+.reading-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  justify-content: flex-start;
+  margin: 12px 0 4px;
+}
+.reading-strip dt {
+  font-size: 0.78rem;
+  color: var(--muted, #6b7280);
+}
+.reading-strip dd {
+  margin: 2px 0 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.reading-strip[hidden] {
+  display: none;
+}
+.reading-note {
+  font-size: 0.8rem;
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .reading-strip { gap: 8px 16px; }
+  .reading-strip dd { font-size: 1rem; }
+}

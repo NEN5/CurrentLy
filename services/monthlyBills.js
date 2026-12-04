@@ -22,6 +22,24 @@ const currentPeriod = () => billCycle.cycleOf(billCycle.phToday()).period; // th
 const label = (p) => `${MONTHS[+p.slice(5, 7) - 1]} ${p.slice(0, 4)}`;
 const round2 = (n) => Math.round(n * 100) / 100;
 
+// The meter readings behind each bill (previous and current reading). Added to an existing table the first
+// time the server runs, so nothing has to be changed by hand. If the database user may not ALTER the table,
+// the log still works and simply shows no readings.
+let hasReadings = false;
+async function addReadingColumns() {
+  try {
+    const [cols] = await db.execute("SHOW COLUMNS FROM monthly_bills LIKE 'prev_reading'");
+    if (!cols.length)
+      await db.execute(
+        "ALTER TABLE monthly_bills ADD COLUMN prev_reading decimal(12,2) NULL, ADD COLUMN cur_reading decimal(12,2) NULL",
+      );
+    hasReadings = true;
+  } catch (err) {
+    hasReadings = false;
+    console.error("monthly_bills reading columns:", err.message);
+  }
+}
+
 // Created on demand (retried if it failed once), like theft_events.
 let table = null;
 function ensureTable() {
@@ -43,6 +61,7 @@ function ensureTable() {
            CONSTRAINT fk_bill_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
          )`,
       )
+      .then(addReadingColumns)
       .catch((err) => {
         table = null;
         console.error("monthly_bills table:", err.message);
@@ -105,13 +124,29 @@ async function closeMonths() {
     if (!rates.has(r.user_id)) rates.set(r.user_id, await userRate(r.user_id));
     const { rate, currency } = rates.get(r.user_id);
     const kwh = Number(r.kwh);
+    // Readings: start from the previous month's current reading (if it was logged), add this month's kWh.
+    let prevR = null,
+      curR = null;
+    if (hasReadings) {
+      const py = Number(r.period.slice(0, 4)),
+        pm = Number(r.period.slice(5, 7)) - 1;
+      const prevPeriod = new Date(Date.UTC(py, pm - 1, 1)).toISOString().slice(0, 7);
+      const [[p]] = await db.execute(
+        "SELECT cur_reading FROM monthly_bills WHERE user_id = ? AND period = ?",
+        [r.user_id, prevPeriod],
+      );
+      if (p && p.cur_reading != null) {
+        prevR = Number(p.cur_reading);
+        curR = round2(prevR + kwh);
+      }
+    }
     // A real month replaces a test entry for the same month.
     await db.execute(
-      `INSERT INTO monthly_bills (user_id, period, kwh, rate, amount, currency, is_test)
-       VALUES (?, ?, ?, ?, ?, ?, 0)
+      `INSERT INTO monthly_bills (user_id, period, kwh, rate, amount, currency, is_test${hasReadings ? ", prev_reading, cur_reading" : ""})
+       VALUES (?, ?, ?, ?, ?, ?, 0${hasReadings ? ", ?, ?" : ""})
        ON DUPLICATE KEY UPDATE kwh = VALUES(kwh), rate = VALUES(rate), amount = VALUES(amount),
-                               currency = VALUES(currency), is_test = 0`,
-      [r.user_id, r.period, kwh, rate, round2(kwh * rate), currency],
+                               currency = VALUES(currency), is_test = 0${hasReadings ? ", prev_reading = VALUES(prev_reading), cur_reading = VALUES(cur_reading)" : ""}`,
+      [r.user_id, r.period, kwh, rate, round2(kwh * rate), currency, ...(hasReadings ? [prevR, curR] : [])],
     );
     n++;
   }
@@ -122,7 +157,7 @@ async function closeMonths() {
 async function listBills(userId) {
   await ensureTable();
   const [rows] = await db.execute(
-    `SELECT period, kwh, rate, amount, currency, is_test FROM monthly_bills
+    `SELECT period, kwh, rate, amount, currency, is_test${hasReadings ? ", prev_reading, cur_reading" : ""} FROM monthly_bills
      WHERE user_id = ? ORDER BY period DESC LIMIT 120`,
     [userId],
   );
@@ -134,6 +169,8 @@ async function listBills(userId) {
     amount: Number(r.amount),
     currency: r.currency,
     test: !!Number(r.is_test),
+    prevReading: r.prev_reading == null ? null : Number(r.prev_reading),
+    curReading: r.cur_reading == null ? null : Number(r.cur_reading),
   }));
 }
 
@@ -173,4 +210,4 @@ function startScheduler() {
   setInterval(run, 3600000).unref();
 }
 
-module.exports = { startScheduler, closeMonths, listBills, ensureTable, addTestMonth, clearTestMonths, TEST_TOOLS, currentPeriod, label };
+module.exports = { readingsEnabled: () => hasReadings, startScheduler, closeMonths, listBills, ensureTable, addTestMonth, clearTestMonths, TEST_TOOLS, currentPeriod, label };

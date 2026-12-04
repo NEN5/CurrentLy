@@ -153,6 +153,10 @@
     what.append(el("span", "sub", ` · ${kwh(e.kwh)} kWh at ${money(e.rate, e.currency)}/kWh`));
     r.append(what);
     r.append(el("span", "hx-amount", money(e.amount, e.currency)));
+    if (e.prevReading != null && e.curReading != null) {
+      const rd = (n) => n.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      r.append(el("p", "hx-text sub", `Previous reading ${rd(e.prevReading)} → current reading ${rd(e.curReading)} = ${rd(Math.round((e.curReading - e.prevReading) * 100) / 100)} kWh`));
+    }
     if (live && e.projected != null)
       r.append(el("p", "hx-text sub", `Projected for the month: ${money(e.projected, e.currency)}`));
     return r;

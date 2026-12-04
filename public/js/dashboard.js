@@ -545,9 +545,23 @@ const localInput = (ms) => {
 
 // Line under the bill: where the number comes from, and the result of the last re-sync check.
 let cycleNote = "";
+// Previous / current reading strip on the home page, so the user can redo the subtraction by hand.
+// Current reading = the reading they typed + what the PZEM measured since. Shown to 2 decimals and the
+// difference is taken from the rounded values, so what is on screen always subtracts exactly.
+const r2 = (n) => n.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function renderReadings(c) {
+  $("readingStrip").hidden = $("readingNote").hidden = !c;
+  if (!c) return;
+  const prev = Math.round(c.prevReading * 100) / 100,
+    cur = Math.round(c.estReading * 100) / 100;
+  $("rsPrev").textContent = r2(prev);
+  $("rsCur").textContent = r2(cur);
+  $("rsKwh").textContent = r2(Math.round((cur - prev) * 100) / 100);
+}
 function renderCycle(s) {
   const c = s.cycle,
     line = $("cycleLine");
+  renderReadings(c);
   $("meterOpenHero").textContent = c ? "Update meter reading" : "Enter meter reading";
   if (!c) {
     // No typed readings yet: say which days "this month" covers (Meralco's cycle, 26th to 25th).

@@ -30,11 +30,12 @@ const YEAR = 2026;
 // Default writes the prototype figures; add --bill to write the real bill figures instead.
 const BILLS = {
   "user1@gmail.com": [
-    { m: 10, bill: 170, proto: 169.4, rate: 15.08, real: true }, // 26 Sep - 25 Oct 2026
-    { m: 11, bill: 152, proto: 151.4, rate: 15.59, real: true }, // 26 Oct - 25 Nov 2026
+    // prev = reading on the last bill. The prototype's current reading = prev + its own kWh.
+    { m: 10, prev: 6322, bill: 170, proto: 169.4, rate: 15.08, real: true }, // 26 Sep - 25 Oct 2026
+    { m: 11, prev: 6492, bill: 152, proto: 151.4, rate: 15.59, real: true }, // 26 Oct - 25 Nov 2026
   ],
   // 4,273 -> 4,497 = 224 kWh at 15.82 (printed amount due 3,543.69)
-  "user2@gmail.com": [{ m: 11, bill: 224, proto: 223.1, rate: 15.82, real: true }],
+  "user2@gmail.com": [{ m: 11, prev: 4273, bill: 224, proto: 223.1, rate: 15.82, real: true }],
 };
 const MONTHS = BILLS[EMAIL.toLowerCase()];
 if (!MONTHS) {
@@ -47,11 +48,13 @@ const USE_BILL = has("--bill");
 const INVENTED = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((m) => `${YEAR}-${String(m).padStart(2, "0")}`);
 
 const buildRows = () =>
-  MONTHS.map(({ m, bill, proto, rate, real }) => {
+  MONTHS.map(({ m, prev, bill, proto, rate, real }) => {
     const kwh = USE_BILL ? bill : proto;
     return {
     period: `${YEAR}-${String(m).padStart(2, "0")}`,
     kwh,
+    prev_reading: prev,
+    cur_reading: Math.round((prev + kwh) * 100) / 100,
     rate,
     amount: Math.round(kwh * rate * 100) / 100, // same formula as services/monthlyBills.js
     currency: "₱",
@@ -60,9 +63,9 @@ const buildRows = () =>
   });
 
 function show(rows) {
-  console.log("period    kWh    rate   amount");
+  console.log("period    previous   current     kWh    rate   amount");
   for (const x of rows)
-    console.log(`${x.period}  ${String(x.kwh).padStart(4)}  ${x.rate.toFixed(2)}  ${x.amount.toFixed(2).padStart(8)}${x.is_test ? "" : "   (is_test = 0)"}`);
+    console.log(`${x.period}  ${x.prev_reading.toFixed(2).padStart(9)}  ${x.cur_reading.toFixed(2).padStart(9)}  ${String(x.kwh).padStart(4)}  ${x.rate.toFixed(2)}  ${x.amount.toFixed(2).padStart(8)}${x.is_test ? "" : "   (is_test = 0)"}`);
 }
 
 async function main() {
@@ -89,13 +92,22 @@ async function main() {
     for (const e of existing)
       if (!e.is_test) console.log(`Replacing existing row ${e.period}: ${e.kwh} kWh, PHP ${e.amount} (is_test = 0)`);
 
+    // The log also keeps the meter readings behind each bill. Add the two columns if the table lacks them
+    // (the server does the same on start-up).
+    const [cols] = await db.query("SHOW COLUMNS FROM monthly_bills LIKE 'prev_reading'");
+    if (!cols.length) {
+      await db.query("ALTER TABLE monthly_bills ADD COLUMN prev_reading decimal(12,2) NULL, ADD COLUMN cur_reading decimal(12,2) NULL");
+      console.log("Added columns prev_reading and cur_reading to monthly_bills.");
+    }
+
     for (const x of rows) {
       await db.execute(
-        `INSERT INTO monthly_bills (user_id, period, kwh, rate, amount, currency, is_test)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO monthly_bills (user_id, period, kwh, rate, amount, currency, is_test, prev_reading, cur_reading)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE kwh = VALUES(kwh), rate = VALUES(rate), amount = VALUES(amount),
-                                 currency = VALUES(currency), is_test = VALUES(is_test)`,
-        [user.id, x.period, x.kwh, x.rate, x.amount, x.currency, x.is_test],
+                                 currency = VALUES(currency), is_test = VALUES(is_test),
+                                 prev_reading = VALUES(prev_reading), cur_reading = VALUES(cur_reading)`,
+        [user.id, x.period, x.kwh, x.rate, x.amount, x.currency, x.is_test, x.prev_reading, x.cur_reading],
       );
     }
     console.log(`Wrote ${rows.length} monthly bills for ${EMAIL}.`);

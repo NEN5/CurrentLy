@@ -139,8 +139,12 @@ async function save(userId, v, currency = "₱") {
 
   let logged = null;
   if (v.yourRate !== null) {
-    await require("./monthlyBills").ensureTable();
+    const bills = require("./monthlyBills");
+    await bills.ensureTable();
     const period = v.prevDate.slice(0, 7);
+    // The finished bill ended at the "previous reading" typed here, and began billKwh before it.
+    const endR = round2(v.prevReading),
+      startR = round2(v.prevReading - v.billKwh);
     // raw amount the way the app computes it: kWh x rate
     await db.execute(
       `INSERT INTO monthly_bills (user_id, period, kwh, rate, amount, currency, is_test)
@@ -149,6 +153,13 @@ async function save(userId, v, currency = "₱") {
                                currency = VALUES(currency), is_test = 0`,
       [userId, period, v.billKwh, v.yourRate, round2(v.billKwh * v.yourRate), currency],
     );
+    if (bills.readingsEnabled())
+      await db.execute("UPDATE monthly_bills SET prev_reading = ?, cur_reading = ? WHERE user_id = ? AND period = ?", [
+        startR >= 0 ? startR : null,
+        endR,
+        userId,
+        period,
+      ]);
     logged = period;
   }
   return { loggedPeriod: logged };
