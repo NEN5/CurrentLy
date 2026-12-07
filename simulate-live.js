@@ -7,7 +7,7 @@
 //   node simulate-live.js --url https://your-app.onrender.com --interval 20 --seed 7
 //
 // On start it also fills any gap between the last stored reading and now (so closing the script for a
-// while does not leave a fake "power outage" in History). If the gap is over 24 h, run seed-demo-data.js again.
+// while does not leave a fake "power outage" in History). If the gap is over 3 days, run seed-demo-data.js again.
 // Synthetic data. Do not present it as measured data in the thesis.
 // Turn the real ESP32 off while this runs: two meters would take turns being "the" device.
 
@@ -37,7 +37,7 @@ async function prepare() {
     let energy = last ? Number(last.e) : 12.3456;
     const lastMs = last ? Number(last.t) : Date.now() - 5 * MIN;
     const nowMs = Math.floor(Date.now() / MIN) * MIN;
-    if (nowMs - lastMs > 24 * 3600000) throw new Error("The last stored reading is over 24 h old. Run seed-demo-data.js again first.");
+    if (nowMs - lastMs > 72 * 3600000) throw new Error("The last stored reading is over 3 days old. Run seed-demo-data.js again first.");
     if (nowMs - lastMs > 2 * MIN) {
       const fill = M.generate({ fromMs: lastMs + MIN, toMs: nowMs, energy0: energy, seed: SEED });
       for (let i = 0; i < fill.rows.length; i += 1000) {
