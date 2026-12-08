@@ -24,14 +24,25 @@ const kwhFine = (n) =>
 async function loadSummary() {
   const s = (state.summary = await API.get("/sensor-data/summary"));
   $("bill").textContent = money(s.bill, s.currency);
-  $("projected").textContent =
-    `Projected for the month: ${money(s.projectedBill, s.currency)}`;
+  $("projected").textContent = s.billCycle
+    ? `Projected by ${shortDate(s.billCycle.end)}: ${money(s.projectedBill, s.currency)}`
+    : `Projected for the month: ${money(s.projectedBill, s.currency)}`;
+  renderCycle(s);
   $("monthKwh").textContent = kwh(s.monthKwh);
   $("todayKwh").textContent = kwh(s.todayKwh);
+  // Offline: keep showing the last reading the meter sent instead of dropping to zero.
   $("livePower").textContent =
     s.livePower === null ? "—" : Math.round(s.livePower);
+  $("liveLabel").textContent = s.livePower !== null && !s.liveOnline ? "Last reading (meter offline)" : "Current watts";
   if (document.activeElement !== $("rate")) $("rate").value = s.rate.toFixed(2);
   $("rateUnit").textContent = s.currency;
+  $("yourRate").textContent = s.rate.toFixed(2);
+  $("yourRateLabel").textContent =
+    s.rateSource === "custom"
+      ? "Your rate (custom)"
+      : s.rateSource === "bill"
+        ? "Your rate this month"
+        : "Your est. rate (Meralco)";
   $("calcRate").textContent = `${s.currency}${s.rate.toFixed(2)} per kWh`;
   showRateState(s);
   renderChart();
@@ -41,8 +52,8 @@ function renderChart() {
   if (!s) return;
   $("chartHint").textContent = {
     hourly: "Last 24 hours",
-    daily: "Last 30 days",
-    monthly: "Last 6 months",
+    daily: s.billCycle ? `This billing cycle: ${shortDate(s.billCycle.start)} to ${shortDate(s.billCycle.end)}` : "This billing cycle",
+    monthly: "Last 6 billing cycles",
   }[state.range];
   drawTrend($("chart"), s[state.range] || [], (p) => {
     $("readout").textContent = p
@@ -50,6 +61,15 @@ function renderChart() {
       : "Hover or tap the chart for details";
   });
 }
+// Redraw when the chart's width changes (phone rotated, window resized, sidebar opened) so it always fits.
+let chartW = 0;
+new ResizeObserver(() => {
+  const w = $("chart").clientWidth;
+  if (w && w !== chartW) {
+    chartW = w;
+    renderChart();
+  }
+}).observe($("chart"));
 document.querySelectorAll("[data-range]").forEach((b) =>
   b.addEventListener("click", () => {
     state.range = b.dataset.range;
@@ -68,7 +88,9 @@ async function loadStatus() {
   const labels = { online: "Online", offline: "Offline" };
   $("status").dataset.state = d.state;
   $("statusText").textContent = labels[d.state];
-  $("status").title = d.lastSeen
+  $("status").title = d.reason === "mains_off"
+    ? "Main power is off (the meter is not reading any supply)"
+    : d.lastSeen
     ? `Last seen ${Math.round((d.serverTime - d.lastSeen) / 1000)} seconds ago`
     : "No data received yet";
 }
@@ -89,7 +111,9 @@ function showRateState(s) {
     meralco = `${s.currency}${s.defaultRate.toFixed(2)}`;
   $("rateInfo").textContent = custom
     ? `Custom rate in use. Meralco's current rate is ${meralco}.`
-    : "Using Meralco's current rate (default).";
+    : s.rateSource === "bill"
+      ? `Using your rate from your last bill (${s.currency}${s.rate.toFixed(2)}). Meralco's current rate is ${meralco}.`
+      : "Using Meralco's current rate (default).";
   $("rateWarn").hidden = !custom;
   $("rateReset").hidden = !custom;
   $("rateConfirmDefault").textContent = meralco;
@@ -234,6 +258,8 @@ async function loadMeralcoRate() {
     const r = await API.get("/rates/meralco");
     el.textContent = r.overall_rate_per_kwh.toFixed(2);
     el.title = `Meralco ${r.billing_period} (${r.rate_change.direction} of ₱${r.rate_change.amount_per_kwh.toFixed(2)}/kWh)`;
+    const pill = $("meralcoPill");
+    if (pill) pill.title = `Meralco's current rate, ${el.title.replace(/^Meralco /, "")}`;
   } catch {
     /* keep the value already in the HTML */
   }
@@ -258,7 +284,7 @@ async function loadNerd() {
     return;
   } // /latest needs a login
   try {
-    const stale = !state.summary || state.summary.livePower === null; // no fresh reading from the meter
+    const stale = !state.summary || state.summary.livePower === null; // the meter has never sent a reading
     if (stale) {
       nerdBlank();
       return;
@@ -509,4 +535,138 @@ $("outageOpen").addEventListener("click", () => {
 });
 $("theftOpen").addEventListener("click", () => {
   location.href = "history.html#theft";
+});
+$("billsOpen").addEventListener("click", () => {
+  location.href = "history.html#bills";
+});
+
+// ---- Meter reading (sidebar > Meter reading) ----------------------------------------------------
+// The user types the reading from the last bill and the reading on the meter now. The server turns that into
+// "kWh this month" (difference + PZEM kWh since) and returns it as summary.cycle (see services/meterCycle.js).
+const mdlg = $("meterDlg");
+const shortDate = (ymd) =>
+  new Date(ymd + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric" });
+const reading = (n) => n.toLocaleString("en-PH", { maximumFractionDigits: 2 });
+const localInput = (ms) => {
+  const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 16); // yyyy-mm-ddThh:mm in the browser's own time
+};
+
+// Line under the bill: where the number comes from, and the result of the last re-sync check.
+let cycleNote = "";
+// Previous / current reading strip on the home page, so the user can redo the subtraction by hand.
+// Current reading = the reading they typed + what the PZEM measured since. Shown to 2 decimals and the
+// difference is taken from the rounded values, so what is on screen always subtracts exactly.
+const r2 = (n) => n.toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function renderReadings(c) {
+  $("readingStrip").hidden = $("readingNote").hidden = !c;
+  if (!c) return;
+  const prev = Math.round(c.prevReading * 100) / 100,
+    cur = Math.round(c.estReading * 100) / 100;
+  $("rsPrev").textContent = r2(prev);
+  $("rsCur").textContent = r2(cur);
+  $("rsKwh").textContent = r2(Math.round((cur - prev) * 100) / 100);
+}
+function renderCycle(s) {
+  const c = s.cycle,
+    line = $("cycleLine");
+  renderReadings(c);
+  $("meterOpenHero").textContent = c ? "Update meter reading" : "Enter meter reading";
+  if (!c) {
+    // No typed readings yet: say which days "this month" covers (Meralco's cycle, 26th to 25th).
+    line.hidden = !s.billCycle;
+    if (s.billCycle)
+      line.textContent = `Billing cycle ${shortDate(s.billCycle.start)} to ${shortDate(s.billCycle.end)}, like Meralco's reading cycle.`;
+    return;
+  }
+  line.hidden = false;
+  line.textContent =
+    `From your meter reading of ${reading(c.curReading)} on ${new Date(c.curAtMs).toLocaleDateString("en-PH", { month: "short", day: "numeric" })}` +
+    ` + ${kwhFine(c.sinceKwh)} kWh measured since. Next reading ${shortDate(c.nextDate)}.` +
+    (cycleNote ? " " + cycleNote : "");
+}
+
+function meterPreview() {
+  const p = Number($("mPrev").value),
+    c = Number($("mCur").value);
+  const ok = $("mPrev").value !== "" && $("mCur").value !== "" && c >= p;
+  $("meterPreview").textContent = ok
+    ? `kWh so far this cycle: ${kwh(c - p)} (current − previous)`
+    : "";
+}
+
+function openMeter() {
+  const c = state.summary && state.summary.cycle;
+  $("meterMsg").textContent = "";
+  $("mPrev").value = c ? c.prevReading : "";
+  $("mPrevDate").value = c ? c.prevDate : "";
+  $("mNextDate").value = c ? c.nextDate : "";
+  $("mCur").value = "";
+  $("mCurAt").value = localInput(Date.now());
+  $("mAmt").value = c && c.billAmount !== null ? c.billAmount : "";
+  $("mBillKwh").value = c && c.billKwh !== null ? c.billKwh : "";
+  $("mBillBox").open = !!(c && c.yourRate);
+  $("meterClear").hidden = !c;
+  meterPreview();
+  mdlg.showModal();
+}
+["mPrev", "mCur"].forEach((id) => $(id).addEventListener("input", meterPreview));
+$("meterOpen").addEventListener("click", openMeter);
+$("meterOpenHero").addEventListener("click", openMeter);
+$("meterClose").addEventListener("click", () => mdlg.close());
+mdlg.addEventListener("click", (e) => {
+  if (e.target === mdlg) mdlg.close();
+});
+
+$("meterForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (isGuest()) {
+    $("meterMsg").textContent = "Log in to save your meter reading.";
+    return;
+  }
+  const num = (id) => ($(id).value === "" ? undefined : Number($(id).value));
+  const prevCycle = state.summary && state.summary.cycle;
+  const body = {
+    prevReading: num("mPrev"),
+    prevDate: $("mPrevDate").value,
+    nextDate: $("mNextDate").value || undefined,
+    curReading: num("mCur"),
+    curAtMs: $("mCurAt").value ? new Date($("mCurAt").value).getTime() : undefined,
+    billAmount: num("mAmt"),
+    billKwh: num("mBillKwh"),
+  };
+  $("meterSave").disabled = true;
+  try {
+    const r = await API.put("/meter", body);
+    // Accuracy check: when this re-syncs the same cycle, compare the typed reading with what the app expected.
+    cycleNote = "";
+    if (prevCycle && prevCycle.prevReading === body.prevReading && prevCycle.prevDate === body.prevDate) {
+      const gap = body.curReading - prevCycle.estReading;
+      const pct = prevCycle.estReading ? (Math.abs(gap) / Math.max(prevCycle.estReading - body.prevReading, 1)) * 100 : 0;
+      cycleNote =
+        Math.abs(gap) < 0.05
+          ? "Last check: your meter matched the app's estimate."
+          : `Last check: your meter was ${kwh(Math.abs(gap))} kWh ${gap > 0 ? "above" : "below"} the app's estimate (${pct.toFixed(1)}% of this cycle's kWh).`;
+    }
+    mdlg.close();
+    await loadSummary();
+    if (r.loggedPeriod) cycleNote += (cycleNote ? " " : "") + `Saved ${r.loggedPeriod} to the Monthly bill log.`;
+    renderCycle(state.summary);
+  } catch (err) {
+    $("meterMsg").textContent = err.message;
+  } finally {
+    $("meterSave").disabled = false;
+  }
+});
+
+$("meterClear").addEventListener("click", async () => {
+  if (isGuest()) return;
+  try {
+    await API.del("/meter");
+    cycleNote = "";
+    mdlg.close();
+    await loadSummary();
+  } catch (err) {
+    $("meterMsg").textContent = err.message;
+  }
 });

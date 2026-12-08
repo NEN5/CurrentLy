@@ -8,6 +8,9 @@ const db = require("../data/db");
 const requireAuth = require("../middleware/requireAuth");
 const { deviceAuth } = require("./phones");
 const { meralcoRate } = require("../services/defaultRate");
+const bills = require("../services/monthlyBills");
+const billCycle = require("../services/billCycle");
+const { computeSummary } = require("./sensorData");
 
 const DAYS = 14; // matches RETENTION_DAYS in services/retention.js (older raw readings are gone)
 const GAP_SEC = Number(process.env.OUTAGE_GAP_SEC) || 300; // no reading for this long = outage
@@ -102,15 +105,13 @@ async function userRate(userId) {
   return { rate, currency };
 }
 
-// kWh used on that PH day and so far that PH month, up to time tMs.
+// kWh used on that PH day and so far in that billing cycle (26th to 25th), up to time tMs.
 // Older days come from daily_usage (rollup), recent days from raw readings (same rule as the summary).
 async function kwhAsOf(userId, tMs) {
   const shifted = tMs + PH_OFFSET_MS;
-  const ph = new Date(shifted);
-  const y = ph.getUTCFullYear(),
-    m = ph.getUTCMonth();
   const dayStr = ymd(shifted);
-  const monthStart = ymd(Date.UTC(y, m, 1));
+  const cyc = billCycle.cycleOf(dayStr);
+  const monthStart = cyc.start;
   const now = new Date(Date.now() + PH_OFFSET_MS);
   const rawFromDay = ymd(
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (DAYS - 1)),
@@ -143,8 +144,8 @@ async function kwhAsOf(userId, tMs) {
     );
     month += Number(o.k) || 0;
   }
-  const dom = ph.getUTCDate();
-  const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const dom = billCycle.diffDays(dayStr, cyc.start) + 1; // days of the cycle so far, that day included
+  const daysInMonth = cyc.days; // days in the whole cycle
   return { today, month, dom, daysInMonth };
 }
 
@@ -306,6 +307,53 @@ userRouter.get(
     res.json({
       events: rows.map((r) => ({ id: r.id, at: Number(r.at_ms), detail: r.detail })),
     });
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Monthly bill log. Finished months are saved by services/monthlyBills.js; this month is worked out live.
+// ---------------------------------------------------------------------------
+userRouter.get(
+  "/bills",
+  requireAuth,
+  wrap(async (req, res) => {
+    const events = await bills.listBills(req.user.id);
+    const s = await computeSummary(req.user.id);
+    res.set("Cache-Control", "no-store");
+    res.json({
+      events,
+      current: {
+        period: bills.currentPeriod(),
+        label: bills.label(bills.currentPeriod()),
+        kwh: s.monthKwh,
+        rate: s.rate,
+        amount: s.bill,
+        projected: s.projectedBill,
+        currency: s.currency,
+        prevReading: s.cycle ? s.cycle.prevReading : null,
+        curReading: s.cycle ? s.cycle.estReading : null,
+      },
+      testTools: bills.TEST_TOOLS, // TEMPORARY
+    });
+  }),
+);
+
+// TEMPORARY test tools: fill the log with made-up months (marked TEST) so it can be checked without
+// waiting a month. POST adds one more past month each call; DELETE removes all test entries.
+userRouter.post(
+  "/bills/test",
+  requireAuth,
+  wrap(async (req, res) => {
+    if (!bills.TEST_TOOLS) return res.status(404).json({ error: "Not found" });
+    res.json(await bills.addTestMonth(req.user.id));
+  }),
+);
+userRouter.delete(
+  "/bills/test",
+  requireAuth,
+  wrap(async (req, res) => {
+    if (!bills.TEST_TOOLS) return res.status(404).json({ error: "Not found" });
+    res.json(await bills.clearTestMonths(req.user.id));
   }),
 );
 
