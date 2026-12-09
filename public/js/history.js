@@ -2,7 +2,7 @@
 // GET /api/history/outages -> { events: [{ kind, start, end, minutes, minVoltage, ongoing, lowVoltage,
 //                                          before, after, afterPeak, kwhToday, kwhMonth, bill, projectedBill, currency }] }
 // GET /api/history/theft   -> { events: [{ id, at, detail }] }
-// GET /api/history/bills   -> { events: [{ period, label, kwh, rate, amount, currency, test }], current: {...}, testTools }
+// GET /api/history/bills   -> { events: [{ period, label, kwh, rate, amount, currency, test }], current: {...}}
 (() => {
   const $ = (id) => document.getElementById(id);
   const token = localStorage.getItem("token");
@@ -196,7 +196,6 @@
     } else {
       $("billSummary").textContent = "No monthly bills logged yet.";
     }
-    $("billTest").hidden = !bills.testTools;
   }
 
   // ---- loading and self-refresh -----------------------------------------------------------------
@@ -266,24 +265,6 @@
   }
   for (const b of document.querySelectorAll(".hx-tabs button"))
     b.addEventListener("click", () => showTab(b.dataset.tab));
-
-  // TEMPORARY test tools (see services/monthlyBills.js): add / clear made-up months.
-  async function billTest(method, btn) {
-    const all = [$("billTestAdd"), $("billTestClear")];
-    all.forEach((b) => (b.disabled = true));
-    try {
-      const r = await API.req(method, "/history/bills/test");
-      if (method === "POST" && r.added === null) $("hxMsg").textContent = "Test months are full (24 back).";
-      else $("hxMsg").textContent = "";
-      delete seen.bills;
-      await refresh("bills");
-    } catch (err) {
-      $("hxMsg").textContent = err.message;
-    }
-    all.forEach((b) => (b.disabled = false));
-  }
-  $("billTestAdd").addEventListener("click", () => billTest("POST"));
-  $("billTestClear").addEventListener("click", () => billTest("DELETE"));
 
   showTab(["theft", "bills"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "outages");
 })();

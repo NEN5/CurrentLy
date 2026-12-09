@@ -183,42 +183,6 @@
 .hx-row.live .hx-what b {
   color: var(--ink);
 }
-.hx-test {
-  margin-top: 22px;
-  padding: 12px 14px;
-  display: grid;
-  gap: 6px;
-  font-size: 0.85rem;
-  color: var(--muted);
-  border: 1px dashed var(--hx-warn);
-  border-radius: 8px;
-}
-.hx-test[hidden] {
-  display: none;
-}
-.hx-test strong {
-  color: var(--hx-warn);
-}
-.hx-test-btns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
-}
-.hx-test-btns button {
-  font: inherit;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 5px 12px;
-  cursor: pointer;
-}
-.hx-test-btns button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 @media (max-width: 520px) {
   .hx-row {
     grid-template-columns: 1fr auto;

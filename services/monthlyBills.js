@@ -3,10 +3,6 @@
 // daily_usage, the rollup kept forever) and the bill at that time's rate are saved as one row in
 // monthly_bills, named by the month the cycle ends in (26 Oct - 25 Nov = '2026-11'). Runs 40 s after boot
 // and hourly after that; a cycle is only ever logged once.
-//
-// TEMPORARY TEST TOOLS (marked "TEST" in the page): addTestMonth / clearTestMonths below, and the
-// /api/history/bills/test routes that call them. Set BILL_TEST_TOOLS=off in the environment to switch
-// them off, or delete everything marked "TEMPORARY" once you have seen the log working.
 const db = require("../data/db");
 const { meralcoRate } = require("./defaultRate");
 const billCycle = require("./billCycle");
@@ -14,7 +10,7 @@ const billCycle = require("./billCycle");
 const PH_OFFSET_MS = 8 * 3600 * 1000; // Philippine time = UTC+8 (no DST)
 const SYMBOLS = { PHP: "₱" };
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const TEST_TOOLS = (process.env.BILL_TEST_TOOLS || "on").toLowerCase() !== "off"; // TEMPORARY
+const MIN_DAYS = 15; // a cycle with fewer days of readings than this is a partial month, not a bill: never logged
 
 const phNow = () => new Date(Date.now() + PH_OFFSET_MS);
 const periodOf = (d) => d.toISOString().slice(0, 7); // 'YYYY-MM' from a UTC-shifted Date
@@ -103,15 +99,18 @@ async function closeMonths() {
      GROUP BY d.user_id, du.day`,
     [currentCycleStart],
   );
-  const totals = new Map(); // 'userId|period' -> kWh
+  const totals = new Map(); // 'userId|period' -> { kwh, days }
   for (const d of days) {
     const key = d.user_id + "|" + billCycle.cycleOf(d.day).period;
-    totals.set(key, (totals.get(key) || 0) + (Number(d.kwh) || 0));
+    const t = totals.get(key) || { kwh: 0, days: 0 };
+    t.kwh += Number(d.kwh) || 0;
+    if (Number(d.kwh) > 0) t.days++;
+    totals.set(key, t);
   }
   const rows = [];
-  for (const [key, kwh] of totals) {
+  for (const [key, t] of totals) {
     const [user_id, period] = key.split("|");
-    if (kwh > 0) rows.push({ user_id: Number(user_id), period, kwh });
+    if (t.kwh > 0 && t.days >= MIN_DAYS) rows.push({ user_id: Number(user_id), period, kwh: t.kwh });
   }
   const rates = new Map();
   let n = 0;
@@ -174,40 +173,10 @@ async function listBills(userId) {
   }));
 }
 
-// ---- TEMPORARY: test entries -----------------------------------------------------------------
-// Adds one made-up month: the most recent past month (up to 24 back) that is not logged yet.
-async function addTestMonth(userId) {
-  await ensureTable();
-  const { rate, currency } = await userRate(userId);
-  const now = phNow();
-  for (let i = 1; i <= 24; i++) {
-    const p = periodOf(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)));
-    const [[have]] = await db.execute(
-      "SELECT 1 AS x FROM monthly_bills WHERE user_id = ? AND period = ?",
-      [userId, p],
-    );
-    if (have) continue;
-    const kwh = Math.round((150 + Math.random() * 300) * 1000) / 1000;
-    await db.execute(
-      `INSERT INTO monthly_bills (user_id, period, kwh, rate, amount, currency, is_test)
-       VALUES (?, ?, ?, ?, ?, ?, 1)`,
-      [userId, p, kwh, rate, round2(kwh * rate), currency],
-    );
-    return { added: label(p) };
-  }
-  return { added: null };
-}
-
-async function clearTestMonths(userId) {
-  await ensureTable();
-  const [r] = await db.execute("DELETE FROM monthly_bills WHERE user_id = ? AND is_test = 1", [userId]);
-  return { removed: r.affectedRows };
-}
-
 function startScheduler() {
   const run = () => closeMonths().catch((err) => console.error("monthly bills failed:", err.message));
   setTimeout(run, 40000).unref();
   setInterval(run, 3600000).unref();
 }
 
-module.exports = { readingsEnabled: () => hasReadings, startScheduler, closeMonths, listBills, ensureTable, addTestMonth, clearTestMonths, TEST_TOOLS, currentPeriod, label };
+module.exports = { readingsEnabled: () => hasReadings, startScheduler, closeMonths, listBills, ensureTable, currentPeriod, label };

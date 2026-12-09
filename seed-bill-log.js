@@ -5,6 +5,8 @@
 //
 //   node seed-bill-log.js --email user1@gmail.com           write (re-running updates the same rows)
 //   node seed-bill-log.js --email user1@gmail.com --clear   remove the invented Jan-Sep 2026 rows from an earlier version
+//   node seed-bill-log.js --email user2@gmail.com --prune   also delete every other month of that account (for example an October
+//                                                            the app logged by itself, when the account has no October bill)
 //   node seed-bill-log.js --dry                             print the rows only, no database needed
 //
 // October 2026 is the REAL Meralco bill (26 Sep - 25 Oct 2026): 6,322 -> 6,492 = 170 kWh at PHP 15.08/kWh.
@@ -20,6 +22,7 @@ const val = (f, d) => (args.includes(f) ? args[args.indexOf(f) + 1] : d);
 
 const DRY = has("--dry");
 const CLEAR = has("--clear");
+const PRUNE = has("--prune");
 const EMAIL = val("--email", "user1@gmail.com");
 const YEAR = 2026;
 
@@ -98,6 +101,13 @@ async function main() {
     if (!cols.length) {
       await db.query("ALTER TABLE monthly_bills ADD COLUMN prev_reading decimal(12,2) NULL, ADD COLUMN cur_reading decimal(12,2) NULL");
       console.log("Added columns prev_reading and cur_reading to monthly_bills.");
+    }
+
+    if (PRUNE) {
+      const keep = rows.map((x) => x.period);
+      const [gone] = await db.query("SELECT period, kwh FROM monthly_bills WHERE user_id = ? AND period NOT IN (?)", [user.id, keep]);
+      for (const g of gone) console.log(`Removing ${g.period} (${g.kwh} kWh): not a bill of this account`);
+      await db.query("DELETE FROM monthly_bills WHERE user_id = ? AND period NOT IN (?)", [user.id, keep]);
     }
 
     for (const x of rows) {

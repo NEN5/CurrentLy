@@ -333,27 +333,7 @@ userRouter.get(
         prevReading: s.cycle ? s.cycle.prevReading : null,
         curReading: s.cycle ? s.cycle.estReading : null,
       },
-      testTools: bills.TEST_TOOLS, // TEMPORARY
     });
-  }),
-);
-
-// TEMPORARY test tools: fill the log with made-up months (marked TEST) so it can be checked without
-// waiting a month. POST adds one more past month each call; DELETE removes all test entries.
-userRouter.post(
-  "/bills/test",
-  requireAuth,
-  wrap(async (req, res) => {
-    if (!bills.TEST_TOOLS) return res.status(404).json({ error: "Not found" });
-    res.json(await bills.addTestMonth(req.user.id));
-  }),
-);
-userRouter.delete(
-  "/bills/test",
-  requireAuth,
-  wrap(async (req, res) => {
-    if (!bills.TEST_TOOLS) return res.status(404).json({ error: "Not found" });
-    res.json(await bills.clearTestMonths(req.user.id));
   }),
 );
 
