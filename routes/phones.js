@@ -327,6 +327,7 @@ async function billFor(userId) {
       now: r2(sum.bill),
       proj: r2(sum.projectedBill),
       rate: r2(sum.rate),
+      src: sum.rateSource,
     };
   } catch (err) {
     console.error("bill for device failed:", err.message);

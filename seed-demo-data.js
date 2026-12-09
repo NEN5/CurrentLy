@@ -9,6 +9,8 @@
 //
 // Options: --days 21  --bill 2350 (target monthly bill in PHP)  --rate 14.00 (default: Meralco rate from the app)
 //          --seed 7 (change for a different but repeatable pattern)  --no-events (skip outages/brown out/theft rows)
+//          --mac DE:MO:SE:ED:00:02 (the demo device's name; use a different one for each account, and give the same
+//                                   MAC and --seed to simulate-live.js --devices)
 //          --since 2026-11-26 (start on that PH date instead of --days ago, e.g. the first day of the billing cycle)
 //
 // Re-running replaces the previous demo rows, so the data always ends at "now".
@@ -27,7 +29,7 @@ const TARGET_BILL = Number(val("--bill", 2350)); // a bit under last month's 2,5
 const SEED = Number(val("--seed", 7));
 const EVENTS = !has("--no-events");
 const RAW_DAYS = 14; // keep equal to RETENTION_DAYS in services/retention.js
-const DEMO_MAC = "DE:MO:SE:ED:00:01";
+const DEMO_MAC = val("--mac", "DE:MO:SE:ED:00:01").toUpperCase(); // one demo device per account: use a different --mac for each
 
 const MIN = 60000,
   DAY = 86400000,

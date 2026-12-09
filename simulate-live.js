@@ -5,6 +5,9 @@
 //
 //   node simulate-live.js                                  uses SERVER_URL from .env, else the Render address below
 //   node simulate-live.js --url https://your-app.onrender.com --interval 20 --seed 7
+//   node simulate-live.js --devices DE:MO:SE:ED:00:01=7,DE:MO:SE:ED:00:02=11   several demo meters at once
+//        (each is MAC=seed, the same MAC and --seed that were given to seed-demo-data.js; also read from
+//         the DEMO_DEVICES environment variable). Without it: the first demo meter with seed 7.
 //
 // On start it also fills any gap between the last stored reading and now (so closing the script for a
 // while does not leave a fake "power outage" in History). If the gap is over 3 days, run seed-demo-data.js again.
@@ -21,11 +24,20 @@ const URL_BASE = (val("--url", process.env.SERVER_URL || "https://currently-live
 const INTERVAL_S = Math.max(5, Number(val("--interval", 20)));
 const SEED = Number(val("--seed", 7)); // must match the seed script
 const DEMO_MAC = "DE:MO:SE:ED:00:01";
+const DEVICES = (val("--devices", process.env.DEMO_DEVICES || "") || "")
+  .split(",")
+  .map((x) => x.trim())
+  .filter(Boolean)
+  .map((x) => {
+    const [mac, seed] = x.split("=");
+    return { mac: mac.toUpperCase(), seed: Number(seed) || SEED };
+  });
+if (!DEVICES.length) DEVICES.push({ mac: DEMO_MAC, seed: SEED });
 
 const g = M.gaussOf(M.rng(Date.now() % 100000));
 const stamp = () => new Date(Date.now() + PH).toISOString().slice(11, 19);
 
-async function prepare() {
+async function prepare(DEMO_MAC, SEED) {
   const db = require("./data/db");
   try {
     const [[dev]] = await db.execute("SELECT id, api_key FROM devices WHERE mac = ?", [DEMO_MAC]);
@@ -56,11 +68,11 @@ async function prepare() {
   }
 }
 
-async function main() {
-  const { key, energy: e0 } = await prepare();
+async function runDevice(mac, SEED) {
+  const { key, energy: e0 } = await prepare(mac, SEED);
   let energy = e0;
   let lastTick = Date.now();
-  console.log(`[${stamp()}] Live simulation started -> ${URL_BASE} every ${INTERVAL_S}s (Ctrl+C to stop)`);
+  console.log(`[${stamp()}] Live simulation started for ${mac} -> ${URL_BASE} every ${INTERVAL_S}s (Ctrl+C to stop)`);
 
   const tick = async () => {
     const now = Date.now();
@@ -80,7 +92,7 @@ async function main() {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(70000), // the free Render server can take a minute to wake up
       });
-      console.log(`[${stamp()}] ${body.power} W  ${body.voltage} V  ${body.current} A  ${body.energy} kWh -> HTTP ${res.status}`);
+      console.log(`[${stamp()}] ${mac.slice(-5)} ${body.power} W  ${body.voltage} V  ${body.current} A  ${body.energy} kWh -> HTTP ${res.status}`);
       if (res.status === 401) console.log("The key was rejected. Re-run seed-demo-data.js, then start this again.");
     } catch (err) {
       console.log(`[${stamp()}] send failed (${err.message}) - will try again`);
@@ -89,6 +101,22 @@ async function main() {
 
   await tick();
   setInterval(tick, INTERVAL_S * 1000);
+}
+
+// Every demo meter runs on its own. One that cannot start (not seeded yet) does not stop the others; the
+// process then ends after a minute so a supervisor (server.js with DEMO_LIVE=on) starts it again and retries.
+async function main() {
+  let failed = 0;
+  for (const d of DEVICES) {
+    try {
+      await runDevice(d.mac, d.seed);
+    } catch (err) {
+      failed++;
+      console.error(`simulate-live failed for ${d.mac}: ${err.message}`);
+    }
+  }
+  if (failed === DEVICES.length) process.exit(1);
+  if (failed) setTimeout(() => process.exit(1), 60000);
 }
 
 main().catch((err) => {
